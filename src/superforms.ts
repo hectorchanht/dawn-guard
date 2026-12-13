@@ -19,7 +19,13 @@ import { superValidate } from 'sveltekit-superforms/server';
 import type { SuperValidated } from 'sveltekit-superforms';
 import { valibot, type Infer } from 'sveltekit-superforms/adapters';
 import type { GenericIssue, GenericSchema } from 'valibot';
-import { isGuardMessageKey, messageFor, type GuardError, type GuardIssue } from './index.js';
+import {
+	resolveGuardOptions,
+	toGuardIssue,
+	type GuardError,
+	type GuardIssue,
+	type GuardOptions
+} from './index.js';
 
 type GuardFormSchema = GenericSchema<unknown, Record<string, unknown>, GenericIssue<unknown>>;
 
@@ -37,17 +43,18 @@ export function guardAdapter<Schema extends GuardFormSchema>(schema: Schema) {
  * message KEYS — so key-born messages map back to key + sentence here,
  * exactly as the HTTP lane's contract does.
  */
-export function formErrorsToGuardError(errors: Record<string, unknown>): GuardError {
+export function formErrorsToGuardError(
+	errors: Record<string, unknown>,
+	options?: GuardOptions
+): GuardError {
+	const { locale } = resolveGuardOptions(options);
 	const issues: GuardIssue[] = [];
 	const walk = (node: unknown, path: string): void => {
 		if (Array.isArray(node)) {
 			for (const entry of node) {
 				if (typeof entry !== 'string') continue;
-				if (isGuardMessageKey(entry)) {
-					issues.push({ path, message: messageFor(entry), messageKey: entry });
-				} else {
-					issues.push({ path, message: entry, messageKey: 'guard.invalid' });
-				}
+				const issue = toGuardIssue({ message: entry }, locale);
+				issues.push({ ...issue, path });
 			}
 			return;
 		}
@@ -73,9 +80,11 @@ export type GuardFormResult<Schema extends GuardFormSchema> =
  */
 export async function validateForm<Schema extends GuardFormSchema>(
 	data: FormData | URLSearchParams | URL | Request | Record<string, unknown>,
-	schema: Schema
+	schema: Schema,
+	options?: GuardOptions
 ): Promise<GuardFormResult<Schema>> {
+	resolveGuardOptions(options);
 	const form = await superValidate(data as never, guardAdapter(schema));
 	if (form.valid) return { ok: true, form };
-	return { ok: false, form, error: formErrorsToGuardError(form.errors) };
+	return { ok: false, form, error: formErrorsToGuardError(form.errors, options) };
 }

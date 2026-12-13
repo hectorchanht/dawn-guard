@@ -115,7 +115,7 @@ const result = safeParse(emailSchema, input);
 | Schema | Shape |
 | --- | --- |
 | `emailSchema` | email, trimmed + lowercased |
-| `signInCodeSchema` | exactly 6 digits (leading zeros kept) |
+| `signInCodeSchema` | exactly 6 digits (leading zeros kept); other lengths via `createSignInCodeSchema` |
 | `localeTagSchema` | BCP 47 tag, Intl-canonical (`en`, `zh-Hant`, …) |
 | `paginationParamsSchema` | `{ page ≥ 1 = 1, pageSize 1–100 = 20 }`, numeric strings coerced |
 | `moneyAmountSchema` | non-negative safe integer, **minor units**; strings rejected on purpose |
@@ -126,6 +126,87 @@ const result = safeParse(emailSchema, input);
 
 Every message lives in one bilingual catalog (`messages` /
 `messageFor(key, locale)`), keyed `guard.*` — fix copy once, centrally.
+
+Each configurable schema also has a factory (see Options):
+`createSignInCodeSchema`, `createPaginationSchema`, `createSlugSchema`,
+`createUrlSchema`. The prebuilt constants above are those factories
+called with their defaults.
+
+---
+
+## Options
+
+Every option is additive: leave it out and you get the behaviour above.
+Each default lives in one frozen, exported `DEFAULT_*` object that the
+code itself reads — import it to read or spread the defaults:
+
+```ts
+import { DEFAULT_PAGINATION_OPTIONS } from '@dawn-studio/guard';
+import { createPaginationSchema, createSignInCodeSchema } from '@dawn-studio/guard/schemas';
+
+const listSchema = createPaginationSchema({ ...DEFAULT_PAGINATION_OPTIONS, maxPageSize: 50 });
+const codeSchema = createSignInCodeSchema({ length: auth.codeLength }); // keep in step with @dawn-studio/auth
+```
+
+A bad option (a 3-digit code, a page cap below the default size, a
+status of 200) throws a `RangeError` when the schema or route is built —
+never a silently wrong guard.
+
+### Helpers — `DEFAULT_GUARD_OPTIONS` (`GuardOptions`)
+
+Third argument of `safeParse`, `parseOrError`, `assertValid`; also
+accepted by `validateForm` / `formErrorsToGuardError` (superforms).
+
+| Key | Default | Why |
+| --- | --- | --- |
+| `locale` | `'en'` | Language of each issue's `message`. API responses stay English by default so clients re-localize from `messageKey`; a 繁中-first app can render `'zh-Hant'` directly. One of `GUARD_LOCALES`. |
+
+### HTTP lane — `DEFAULT_GUARD_HTTP_OPTIONS` (`GuardHttpOptions`)
+
+Third argument of `guardBody` and `parseJsonBody` (locale only), and of
+`withGuard`. `validationErrorResponse(error, headers, { status })`.
+
+| Key | Default | Why |
+| --- | --- | --- |
+| `locale` | `'en'` | As above, for the failure body (including malformed JSON). |
+| `status` | `400` | The fleet's standard status. An app whose API contract says 422 sets it here instead of rebuilding the response; must be 400–599. |
+| `headers` | none | Extra headers on the failure response (e.g. CORS), so it never needs rebuilding. |
+
+### `createSignInCodeSchema` — `DEFAULT_SIGN_IN_CODE_OPTIONS`
+
+| Key | Default | Why |
+| --- | --- | --- |
+| `length` | `6` | Digits in the code. @dawn-studio/auth lets an app set `codeLength` 4–9; the guard must accept the same codes, so it takes the same range (`SIGN_IN_CODE_LENGTH_RANGE`). The message names the length ("Enter the 4-digit code."). |
+
+### `createPaginationSchema` — `DEFAULT_PAGINATION_OPTIONS`
+
+| Key | Default | Why |
+| --- | --- | --- |
+| `defaultPage` | `1` | Page when the query omits `page`. |
+| `defaultPageSize` | `20` | Size when the query omits `pageSize`; must be ≤ `maxPageSize`. |
+| `maxPageSize` | `100` | Cap that keeps one request from pulling an unbounded list. Raise it for exports, lower it for heavy rows; the message names the cap. |
+
+### `createSlugSchema` — `DEFAULT_SLUG_OPTIONS`
+
+| Key | Default | Why |
+| --- | --- | --- |
+| `maxLength` | `64` | Longest slug. Fits a URL segment and a DB key comfortably; titles-as-slugs may need more. |
+
+### `createUrlSchema` — `DEFAULT_URL_OPTIONS`
+
+| Key | Default | Why |
+| --- | --- | --- |
+| `protocols` | `['http:', 'https:']` | Schemes accepted (each must be followed by `//`). Blocks `javascript:`/`data:` by default; an app can narrow to `['https:']` or add e.g. `'wss:'`. The message names the schemes. |
+
+### Message catalog — `registerMessages`
+
+| Call | Why |
+| --- | --- |
+| `registerMessages({ 'app.post.too_long': { en, 'zh-Hant' } })` | Adds an app's own keys (or replaces guard's copy) so its custom schemas get the same key + bilingual sentence + `localizeError` as guard's. Both locales are required. Global to the process/isolate: register once at module load. |
+| `messageRef(key, params)` | The message to give a Valibot action when the sentence has `{placeholders}`: `v.maxLength(280, messageRef('app.post.too_long', { max: 280 }))`. Params ride on the issue as `params`, so it re-localizes exactly. |
+
+`GuardIssue.params` appears only when a sentence was rendered with
+non-default values, so the default failure body is unchanged.
 
 ---
 
@@ -166,7 +247,12 @@ app (this repo's tests stub it — see `vitest.config.ts`).
 reject paths, per-field message keys), the error contract (shape,
 nested dot paths, async schemas, localization), the HTTP helpers
 (including the standard-400 body asserted exactly and malformed-JSON
-handling), and the superforms preset against the real `superValidate`.
+handling), the superforms preset against the real `superValidate`, and
+every option in `test/config-surface.test.ts` (each default, each
+non-default value, each bad value throwing).
+
+`npm run check:config-surface` — the conv-458 release guard (runs in
+`prepublishOnly`): fails if a `DEFAULT_*` key is missing from Options.
 
 ## License
 
