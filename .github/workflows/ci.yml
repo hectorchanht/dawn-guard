@@ -12,4 +12,5 @@ jobs:
         with:
           node-version: 22
       - run: npm ci || npm install
-      - run: npm test
+      # ai-check dogfood: capped verdict JSON instead of raw log flood; exit code propagates, rerun raw locally for full log.
+      - run: npx -y @dawn-studio/ai-check@0.4.1 run -- npm test
